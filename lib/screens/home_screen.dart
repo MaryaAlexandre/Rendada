@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../models/peca.dart';
 import '../stores/favoritos_store.dart';
+import '../stores/pecas_store.dart';
 import 'nova_peca_screen.dart';
 import 'detalhe_peca_screen.dart';
 import 'favoritos_screen.dart';
@@ -19,12 +20,45 @@ class _HomeScreenState extends State<HomeScreen> {
   String categoriaSelecionada = 'Todas';
   final categorias = ['Todas', 'Vestidos', 'Blusas', 'Calças'];
 
-  final List<Peca> pecas = [
-    Peca(nome: 'Vestido floral', categoria: 'Vestido', tamanho: 'M', preco: 45, precoOriginal: 75, condicao: 'Poucos usos'),
-    Peca(nome: 'Blusa de renda', categoria: 'Blusa', tamanho: 'P', preco: 30, status: 'vendida'),
-    Peca(nome: 'Calça jeans', categoria: 'Calça', tamanho: 'G', preco: 55, precoOriginal: 90, condicao: 'Seminova'),
-    Peca(nome: 'Saia jeans', categoria: 'Calça', tamanho: 'M', preco: 38),
-  ];
+  // chip -> valor salvo no banco
+  static const _categoriaBanco = {'Vestidos': 'Vestido', 'Blusas': 'Blusa', 'Calças': 'Calça'};
+
+  final _buscaController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    // mantém filtros que já estavam ativos
+    final store = context.read<PecasStore>();
+    _buscaController.text = store.busca;
+    final atual = _categoriaBanco.entries.where((e) => e.value == store.categoria);
+    if (atual.isNotEmpty) categoriaSelecionada = atual.first.key;
+  }
+
+  @override
+  void dispose() {
+    _buscaController.dispose();
+    super.dispose();
+  }
+
+  // estado vazio / erro / carregando
+  Widget _semPecas(PecasStore store) {
+    if (store.carregando) return const Center(child: CircularProgressIndicator());
+    final filtrando = store.busca.trim().isNotEmpty || store.categoria != null;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Text(
+          store.erro ??
+              (filtrando
+                  ? 'Nenhuma peça encontrada com esse filtro.'
+                  : 'Nenhuma peça salva ainda.\nToque no + pra publicar a primeira.'),
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Color(0xFF8A7B6C)),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -32,6 +66,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final crossAxisCount = width >= 900 ? 4 : (width >= 600 ? 3 : 2);
     final aspectRatio = width >= 600 ? 0.85 : 0.72;
     final hPad = width >= 600 ? 32.0 : 16.0;
+
+    // lista vinda do SQLite
+    final store = context.watch<PecasStore>();
+    final pecas = store.pecas;
 
     return Scaffold(
       body: SafeArea(
@@ -74,6 +112,9 @@ class _HomeScreenState extends State<HomeScreen> {
             Padding(
               padding: EdgeInsets.symmetric(horizontal: hPad),
               child: TextField(
+                controller: _buscaController,
+                // busca no banco (LIKE)
+                onChanged: (texto) => context.read<PecasStore>().buscar(texto),
                 decoration: InputDecoration(
                   hintText: 'Garimpar peça...',
                   hintStyle: const TextStyle(color: Color(0xFFA89985)),
@@ -123,7 +164,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 itemBuilder: (context, i) {
                   final selecionada = categorias[i] == categoriaSelecionada;
                   return GestureDetector(
-                    onTap: () => setState(() => categoriaSelecionada = categorias[i]),
+                    onTap: () {
+                      setState(() => categoriaSelecionada = categorias[i]);
+                      // filtro no banco (WHERE categoria = ?)
+                      context.read<PecasStore>().filtrarCategoria(_categoriaBanco[categorias[i]]);
+                    },
                     child: Chip(
                       label: Text(categorias[i], style: TextStyle(color: selecionada ? Colors.white : const Color(0xFF7A6B5C))),
                       backgroundColor: selecionada ? const Color(0xFFC1502E) : Colors.white,
@@ -135,7 +180,9 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             const SizedBox(height: 10),
             Expanded(
-              child: GridView.builder(
+              child: pecas.isEmpty
+                  ? _semPecas(store)
+                  : GridView.builder(
                 padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 16),
                 itemCount: pecas.length,
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -216,7 +263,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
       bottomNavigationBar: BottomAppBar(
-        shape: const CircularNotchedRectangle(),
+        shape: Theme.of(context).platform == TargetPlatform.android ? const CircularNotchedRectangle() : null,
         notchMargin: 8,
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceAround,

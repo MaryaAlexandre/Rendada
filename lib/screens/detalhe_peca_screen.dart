@@ -2,23 +2,80 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/peca.dart';
 import '../stores/favoritos_store.dart';
+import '../stores/pecas_store.dart';
 import '../theme/app_colors.dart';
 import 'fale_com_vendedora_screen.dart';
+import 'nova_peca_screen.dart';
 
-/// Atividade 1: StatelessWidget, sem lógica de negócio/API/persistência.
-/// Estrutura em 3 seções (cabeçalho, conteúdo, rodapé) e responsivo via LayoutBuilder.
-class DetalhePecaScreen extends StatelessWidget {
+/// 3 seções (cabeçalho, conteúdo, rodapé), responsiva via LayoutBuilder.
+/// Editar e excluir gravam no SQLite.
+class DetalhePecaScreen extends StatefulWidget {
   final Peca peca;
   const DetalhePecaScreen({super.key, required this.peca});
 
   @override
+  State<DetalhePecaScreen> createState() => _DetalhePecaScreenState();
+}
+
+class _DetalhePecaScreenState extends State<DetalhePecaScreen> {
+  late Peca _peca = widget.peca;
+
+  // update
+  Future<void> _editar() async {
+    final favoritos = context.read<FavoritosStore>();
+    final atualizada = await Navigator.push<Peca>(
+      context,
+      MaterialPageRoute(builder: (_) => NovaPecaScreen(peca: _peca)),
+    );
+    if (atualizada == null || !mounted) return;
+    setState(() => _peca = atualizada);
+    favoritos.atualizarDados(atualizada);
+  }
+
+  // delete
+  Future<void> _excluir() async {
+    final pecas = context.read<PecasStore>();
+    final favoritos = context.read<FavoritosStore>();
+    final confirmou = await showDialog<bool>(
+      context: context,
+      builder: (dialogo) => AlertDialog(
+        title: const Text('Excluir peça?'),
+        content: Text('"${_peca.nome}" vai sair dos seus achados. Não dá pra desfazer.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogo, false), child: const Text('Cancelar')),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogo, true),
+            child: const Text('Excluir', style: TextStyle(color: AppColors.descTxt)),
+          ),
+        ],
+      ),
+    );
+    if (confirmou != true || !mounted) return;
+
+    try {
+      await pecas.excluir(_peca);
+      favoritos.esquecer(_peca);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Peça excluída.')));
+      Navigator.pop(context);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Não deu pra excluir. Tente de novo.')));
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    // ações só pra peças salvas no banco
+    final acoes = _peca.id == null ? null : _Acoes(onEditar: _editar, onExcluir: _excluir);
     return Scaffold(
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
             final telaEstreita = constraints.maxWidth < 600;
-            return telaEstreita ? _LayoutRetrato(peca: peca) : _LayoutPaisagem(peca: peca);
+            return telaEstreita
+                ? _LayoutRetrato(peca: _peca, acoes: acoes)
+                : _LayoutPaisagem(peca: _peca, acoes: acoes);
           },
         ),
       ),
@@ -26,16 +83,24 @@ class DetalhePecaScreen extends StatelessWidget {
   }
 }
 
+// editar / excluir
+class _Acoes {
+  final VoidCallback onEditar;
+  final VoidCallback onExcluir;
+  const _Acoes({required this.onEditar, required this.onExcluir});
+}
+
 // Celular: cabeçalho, conteúdo e rodapé empilhados numa Column.
 class _LayoutRetrato extends StatelessWidget {
   final Peca peca;
-  const _LayoutRetrato({required this.peca});
+  final _Acoes? acoes;
+  const _LayoutRetrato({required this.peca, this.acoes});
 
   @override
   Widget build(BuildContext context) {
     return Column(
       children: [
-        _Cabecalho(peca: peca, altura: 280),
+        _Cabecalho(peca: peca, altura: 280, acoes: acoes),
         Expanded(child: SingleChildScrollView(child: _Conteudo(peca: peca))),
         _Rodape(peca: peca),
       ],
@@ -46,14 +111,15 @@ class _LayoutRetrato extends StatelessWidget {
 // Tablet/web: foto de um lado, conteúdo+rodapé do outro.
 class _LayoutPaisagem extends StatelessWidget {
   final Peca peca;
-  const _LayoutPaisagem({required this.peca});
+  final _Acoes? acoes;
+  const _LayoutPaisagem({required this.peca, this.acoes});
 
   @override
   Widget build(BuildContext context) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(child: _Cabecalho(peca: peca, altura: double.infinity)),
+        Expanded(child: _Cabecalho(peca: peca, altura: double.infinity, acoes: acoes)),
         Expanded(
           child: Column(
             children: [
@@ -71,7 +137,8 @@ class _LayoutPaisagem extends StatelessWidget {
 class _Cabecalho extends StatelessWidget {
   final Peca peca;
   final double altura;
-  const _Cabecalho({required this.peca, required this.altura});
+  final _Acoes? acoes;
+  const _Cabecalho({required this.peca, required this.altura, this.acoes});
 
   @override
   Widget build(BuildContext context) {
@@ -87,17 +154,36 @@ class _Cabecalho extends StatelessWidget {
             ),
             child: const Center(child: Icon(Icons.checkroom, size: 64, color: AppColors.bordo)),
           ),
-          Positioned(top: 16, left: 16, child: _botaoCirculo(context, Icons.arrow_back, AppColors.texto)),
-          Positioned(top: 16, right: 16, child: _BotaoFavoritoTopo(peca: peca)),
+          Positioned(
+            top: 16,
+            left: 16,
+            child: _botaoCirculo(Icons.arrow_back, AppColors.texto, () => Navigator.pop(context)),
+          ),
+          Positioned(
+            top: 16,
+            right: 16,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (acoes != null) ...[
+                  _botaoCirculo(Icons.edit_outlined, AppColors.texto, acoes!.onEditar),
+                  const SizedBox(width: 8),
+                  _botaoCirculo(Icons.delete_outline, AppColors.descTxt, acoes!.onExcluir),
+                  const SizedBox(width: 8),
+                ],
+                _BotaoFavoritoTopo(peca: peca),
+              ],
+            ),
+          ),
         ],
       ),
     );
   }
 
-  Widget _botaoCirculo(BuildContext context, IconData icon, Color cor) {
+  Widget _botaoCirculo(IconData icon, Color cor, VoidCallback onTap) {
     return InkWell(
       customBorder: const CircleBorder(),
-      onTap: () => Navigator.pop(context),
+      onTap: onTap,
       child: Container(
         padding: const EdgeInsets.all(6),
         decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
@@ -202,8 +288,6 @@ class _Conteudo extends StatelessWidget {
 }
 
 /// ---------------- Seção 3: Rodapé ----------------
-/// Botão leva pra tela de eventos (Atividade 2) em vez de simular venda aqui,
-/// já que esta tela não deve ter lógica de negócio.
 class _Rodape extends StatelessWidget {
   final Peca peca;
   const _Rodape({required this.peca});
